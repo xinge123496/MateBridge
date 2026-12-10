@@ -1,5 +1,6 @@
 """Encrypted mobile access to the paired Mac's local chats."""
 import chats
+from contextlib import contextmanager
 import base64
 import collections
 import concurrent.futures
@@ -33,6 +34,22 @@ class Reader:
         self.call("initialize", {"clientInfo": {"name": "matebridge", "version": "1"},
                                  "capabilities": {"experimentalApi": True}})
         self.write({"method": "initialized"})
+
+    @classmethod
+    @contextmanager
+    def temporary_session(cls):
+        session = cls()
+        try:
+            yield session
+        finally:
+            # The desktop can acquire the writer only after the preparer exits.
+            process = session.process
+            process.stdin.close()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
     def write(self, obj):
         self.process.stdin.write(json.dumps(obj).encode() + b"\n")

@@ -2,6 +2,7 @@
 import controls
 import documents
 import media
+import fcntl
 import hashlib
 import json
 import sqlite3
@@ -151,7 +152,7 @@ def create(req, reader):
     parts = controls.inputs(rid, req)
     digest = hashlib.sha256(json.dumps([project, text, req.get("files", [])]).encode()).hexdigest()
     source = "matebridge-" + rid
-    with closing(sqlite3.connect(DATA / ".pairing" / "outbox.sqlite")) as out:
+    with reader.temporary_session() as preparer, closing(sqlite3.connect(DATA / ".pairing" / "outbox.sqlite")) as out:
         out.execute("CREATE TABLE IF NOT EXISTS created(id TEXT PRIMARY KEY, digest TEXT, thread TEXT)")
         record = out.execute("SELECT digest,thread FROM created WHERE id=?", (rid,)).fetchone()
         if record and record[0] != digest:
@@ -175,7 +176,7 @@ def create(req, reader):
                     cwd = Path.home() / "Library" / "Application Support" / "MateBridge" / "Chats" / rid
                     cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
             if not tid:
-                started = reader.call("thread/start", dict(cwd=str(cwd), projectId=project or None,
+                started = preparer.call("thread/start", dict(cwd=str(cwd), projectId=project or None,
                                       historyMode="paginated", ephemeral=False, threadSource=source))
                 tid = started["thread"]["id"]
             out.execute("UPDATE created SET thread=? WHERE id=?", (tid,rid))
@@ -185,18 +186,34 @@ def create(req, reader):
             # Materialize the rollout before desktop opens it. Blank rollouts can
             # otherwise lose the assignment when another app-server resumes them.
             title = text.splitlines()[0][:48] if text else "附件聊天"
-            reader.call("thread/name/set", {"threadId":tid, "name":title})
-            updated = reader.call("thread/metadata/update", {"threadId":tid, "projectId":project})
+            preparer.call("thread/name/set", {"threadId":tid, "name":title})
+            updated = preparer.call("thread/metadata/update", {"threadId":tid, "projectId":project})
             if (updated["thread"].get("projectId") or "") != project:
                 raise ValueError("Mac 尚未确认项目归属，请重试")
-            reader.call("thread/unsubscribe", {"threadId":tid})
             out.execute("INSERT INTO prepared VALUES(?)", (rid,))
             out.commit()
-    deliver({"id":tid}, req, reader, parts)
+    deliver({"id":tid}, req, reader, parts, wait_for_desktop=True)
     return {"thread":tid,"accepted":True}
 
 
-def deliver(row, req, reader, parts=None):
+def wait_for_desktop_writer(tid):
+    lock = HOME / "thread-writer-locks" / (tid + ".lock")
+    deadline = time.monotonic() + 7
+    while time.monotonic() < deadline:
+        try:
+            with lock.open("rb") as stream:
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return
+        except FileNotFoundError:
+            pass
+        time.sleep(0.1)
+    # Return a retryable error so the phone reuses the same request and thread.
+    raise TimeoutError("等待桌面接手新聊天超时")
+
+
+def deliver(row, req, reader, parts=None, wait_for_desktop=False):
     tid, text, rid = row["id"], req["text"].strip(), str(uuid.UUID(req["id"]))
     if len(text)>8000 or (not text and not req.get("files")):
         raise ValueError("请输入 1 至 8000 字")
@@ -221,6 +238,8 @@ def deliver(row, req, reader, parts=None):
             db.commit()
         # Open the selected desktop conversation so its queue has a consumer.
         subprocess.run(["open","-g","codex://threads/"+tid],check=True,timeout=8)
+        if wait_for_desktop:
+            wait_for_desktop_writer(tid)
         reader.call("thread/queue/add",dict(threadId=tid,clientUserMessageId=rid,input=parts))
         db.execute("UPDATE sent SET state='sent' WHERE id=?",(rid,)); db.commit()
     return {"accepted":True}
@@ -259,7 +278,9 @@ def manage_chat(req, reader, row):
         try:
             reader.call("thread/delete", {"threadId":tid})
         except RuntimeError as error:
-            raise ValueError("Mac 未能删除聊天，请等当前操作结束并刷新后重试") from error
+            if "active writer" in str(error):
+                raise ValueError("Mac 正在占用这条聊天。请等回复结束，关闭 Mac 中的这条聊天，再左滑删除。") from error
+            raise ValueError("Mac 未能删除聊天，请刷新后重试") from error
     # Also handles retries after a successful delete with a lost response.
     with closing(connect("state_5.sqlite")) as state:
         if state.execute("SELECT 1 FROM threads WHERE id=?", (tid,)).fetchone():

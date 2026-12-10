@@ -41,6 +41,13 @@ class ChatDeletionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             chats.manage_chat(self.request, self.reader, self.row)
 
+    def test_chat_owned_by_desktop_stays_intact(self):
+        self.reader.call.side_effect = RuntimeError("already has an active writer")
+        with self.assertRaisesRegex(ValueError, "Mac 正在占用"):
+            chats.manage_chat(self.request, self.reader, self.row)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertIsNotNone(db.execute("SELECT 1 FROM threads WHERE id=?", (self.tid,)).fetchone())
+
     def test_delete_and_retry_only_delete_once(self):
         def delete(method, params):
             self.assertEqual((method, params), ("thread/delete", {"threadId": self.tid}))
