@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>ModelPicker</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.matebridge.modelpicker</string>
+	<key>CFBundleName</key>
+	<string>Mac 对话模型设置</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>在指定聊天中选择模型、思考强度和速率。</string>
+</dict>
+</plist>

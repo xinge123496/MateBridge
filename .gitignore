@@ -1,0 +1,14 @@
+.DS_Store
+__pycache__/
+.venv/
+.pairing/
+.signing/
+手机附件/
+*.sqlite*
+*.log
+*.p12
+*.pem
+*.key
+*.apk
+toolchain/
+dist/
