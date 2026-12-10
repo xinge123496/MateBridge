@@ -233,12 +233,48 @@ def conditional(req, payload):
     return dict(payload,version=version)
 
 
+def manage_chat(req, reader, row):
+    tid = str(uuid.UUID(req["thread"]))
+    if req["op"] == "setPinned":
+        wanted = req.get("pinned")
+        if type(wanted) is not bool or not row:
+            raise ValueError("聊天或置顶选项已失效，请刷新")
+        if bool(row["pinned"]) != wanted:
+            section_id = None
+            if wanted:
+                with closing(connect("state_5.sqlite")) as state:
+                    section = state.execute("SELECT id FROM thread_sections WHERE name='Pinned' ORDER BY id LIMIT 1").fetchone()
+                section_id = section[0] if section else reader.call("threadSection/create", {"name":"Pinned"})["section"]["id"]
+            reader.call("thread/section/move", {"threadId":tid, "sectionId":section_id})
+        saved = catalog(with_projects=False).get(tid)
+        if not saved or bool(saved["pinned"]) != wanted:
+            raise ValueError("Mac 未确认置顶状态，请刷新")
+        return {"pinned":wanted}
+
+    if req.get("confirmed") is not True or not isinstance(req.get("expectedTitle"), str):
+        raise ValueError("请先确认要永久删除的聊天")
+    if row:
+        if req["expectedTitle"] != (row["title"][:100] or "未命名聊天"):
+            raise ValueError("聊天标题已改变，请刷新后重新确认")
+        try:
+            reader.call("thread/delete", {"threadId":tid})
+        except RuntimeError as error:
+            raise ValueError("Mac 未能删除聊天，请等当前操作结束并刷新后重试") from error
+    # Also handles retries after a successful delete with a lost response.
+    with closing(connect("state_5.sqlite")) as state:
+        if state.execute("SELECT 1 FROM threads WHERE id=?", (tid,)).fetchone():
+            raise ValueError("Mac 上仍有这条聊天，请刷新后重试")
+    return {"deleted":True}
+
+
 def handle(req, reader):
     op = req.get("op")
     if op == "quota": return quota(reader)
     if op == "create": return create(req, reader)
     if op == "uploadDraft": return controls.upload(str(uuid.UUID(req["draft"])), req)
     rows = catalog(with_projects=(op == "sync"))
+    if op in ("setPinned", "deleteChat"):
+        return manage_chat(req, reader, rows.get(req.get("thread")))
     if op == "sync":
         with closing(connect("state_5.sqlite")) as state:
             projects = [dict(r) for r in state.execute("SELECT id,name FROM projects ORDER BY position,id")]

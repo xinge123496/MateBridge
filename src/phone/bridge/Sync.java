@@ -36,8 +36,53 @@ public class Sync extends Service {
         startForeground(1,notice(null,"Mac 对话","正在检查已订阅聊天的新回复"));
         if(poll==null)poll=worker.scheduleWithFixedDelay(this::sync,0,8,TimeUnit.SECONDS);
         else if(i!=null && "refresh".equals(i.getAction()))worker.execute(this::sync);
+        if(i!=null && ("setPinned".equals(i.getAction()) || "deleteChat".equals(i.getAction()))){
+            final String code=prefs.getString("pair","");
+            worker.execute(()->manage(i,code));
+        }
         return START_STICKY;
     }
+    void manage(Intent intent,String code){
+        if(code.isEmpty() || !code.equals(prefs.getString("pair","")))return;
+        String id=intent.getStringExtra("thread"),op=intent.getAction();
+        boolean deleting="deleteChat".equals(op);
+        String feedback;
+        try{
+            JSONObject req=new JSONObject().put("op",op).put("thread",id);
+            if(deleting){
+                if(!intent.getBooleanExtra("confirmed",false))return;
+                JSONObject pending=new JSONObject(prefs.getString("pending","{}"));
+                if(id.equals(pending.optString("thread")))throw new IllegalStateException("请等待这条聊天的消息发送完成");
+                req.put("confirmed",true).put("expectedTitle",intent.getStringExtra("expectedTitle"));
+            }else req.put("pinned",intent.getBooleanExtra("pinned",false));
+            JSONObject answer=request(code,req);
+            if(!code.equals(prefs.getString("pair","")))return;
+            if(deleting){
+                if(!Boolean.TRUE.equals(answer.opt("deleted")))throw new IllegalStateException("Mac 未确认删除");
+                JSONArray old=new JSONArray(prefs.getString("chats","[]")), keep=new JSONArray();
+                for(int j=0;j<old.length();j++)if(!id.equals(old.getJSONObject(j).getString("id")))keep.put(old.get(j));
+                SharedPreferences.Editor edit=prefs.edit().putString("chats",keep.toString()).remove("version");
+                clearHistory(edit,id);
+                edit.remove("draft:"+id).remove("attachments:"+id).remove("watch:"+id).apply();
+                feedback="已永久删除聊天";
+            }else{
+                boolean wanted=req.getBoolean("pinned");
+                if(!Boolean.valueOf(wanted).equals(answer.opt("pinned")))throw new IllegalStateException("Mac 未确认置顶状态");
+                feedback=wanted?"已置顶":"已取消置顶";
+            }
+        }catch(Exception e){
+            feedback="操作提示 · "+e.getLocalizedMessage();
+        }
+        if(!code.equals(prefs.getString("pair","")))return;
+        prefs.edit().putString("chatActionFeedback",feedback).apply();
+        sendBroadcast(new Intent(STATE).setPackage(getPackageName()));
+        sync();
+    }
+    void clearHistory(SharedPreferences.Editor edit,String id){
+        edit.remove("cache:"+id).remove("last:"+id);
+        notices.cancel(id,2);
+    }
+
     long nextQuota;
     void sync(){
         String code=prefs.getString("pair","");
@@ -71,15 +116,24 @@ public class Sync extends Service {
             JSONArray chats=snapshot.optJSONArray("chats");
             if(!code.equals(prefs.getString("pair","")))return;
             SharedPreferences.Editor edit=prefs.edit();
+            java.util.HashSet<String> present=new java.util.HashSet<>();
             for(int j=0;chats!=null && j<chats.length();j++){
                 JSONObject c=chats.getJSONObject(j);String tid=c.getString("id"),last=c.getString("last");
+                present.add(tid);
                 if(!prefs.getBoolean("watch:"+tid,false)||last.isEmpty())continue;
                 String before=prefs.getString("last:"+tid,null);
                 if(before!=null && !last.equals(before))
                     notices.notify(tid,2,notice(tid,c.getString("title"),c.getString("preview")));
                 edit.putString("last:"+tid,last);
             }
-            if(chats!=null)edit.putString("projects",snapshot.optJSONArray("projects")==null?"[]":snapshot.getJSONArray("projects").toString()).putString("chats",chats.toString()).putString("version",snapshot.getString("version"));
+            if(chats!=null){
+                JSONArray old=new JSONArray(prefs.getString("chats","[]"));
+                for(int j=0;j<old.length();j++){
+                    String id=old.getJSONObject(j).getString("id");
+                    if(!present.contains(id))clearHistory(edit,id);
+                }
+                edit.putString("projects",snapshot.optJSONArray("projects")==null?"[]":snapshot.getJSONArray("projects").toString()).putString("chats",chats.toString()).putString("version",snapshot.getString("version"));
+            }
             edit.putString("status","已连接").putLong("onlineAt",System.currentTimeMillis()).apply();
             if(android.os.SystemClock.elapsedRealtime()>=nextQuota){
                 nextQuota=android.os.SystemClock.elapsedRealtime()+60000;

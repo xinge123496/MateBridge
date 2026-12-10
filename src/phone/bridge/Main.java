@@ -15,6 +15,7 @@ public class Main extends Activity {
     SharedPreferences prefs;
     LinearLayout page;
     ChatIndex index;
+    boolean wasListed;
     QuotaView quota;
     TextView projectChip;
     TextView status;
@@ -146,7 +147,7 @@ public class Main extends Activity {
     void kick(){startForegroundService(new Intent(this,Sync.class).setAction("refresh"));}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     void draw(){
-        generation++;index=null;quota=null;projectChip=null;activity="";lastFiles="";tray=null;loading=false;cursor="";messages.clear();history=null;input=null;rendered="";
+        generation++;wasListed=false;index=null;quota=null;projectChip=null;activity="";lastFiles="";tray=null;loading=false;cursor="";messages.clear();history=null;input=null;rendered="";
         page=new LinearLayout(this);page.setOrientation(1);page.setPadding(dp(16),dp(8),dp(16),dp(8));page.setBackgroundColor(PAPER);setContentView(page);
         if(!prefs.getBoolean("v2",false)){
             label(page,"连接你的 Mac",26);label(page,"在 Mac 配对页面打开二维码，连接置顶和全部聊天。",16);
@@ -207,6 +208,8 @@ public class Main extends Activity {
         if(status==null)return;
         if(quota!=null)quota.update();
         String state=prefs.getString("status","连接中…");
+        String feedback=prefs.getString("chatActionFeedback","");
+        if(!feedback.isEmpty()){prefs.edit().remove("chatActionFeedback").apply();toast(feedback);}
         String error=prefs.getString("sendError","");
         if(!error.isEmpty()){prefs.edit().remove("sendError").apply();toast(error);}
         if(tid.isEmpty()){
@@ -230,7 +233,10 @@ public class Main extends Activity {
             status.setText(waiting?"正在发送首条消息…":state.equals("已连接")?"":state);
             status.setVisibility(status.length()==0?View.GONE:View.VISIBLE);
         }else{
-            String model=find(tid).optString("model"),effort=find(tid).optString("effort");
+            JSONObject entry=find(tid);
+            if(entry.has("id"))wasListed=true;
+            else if(wasListed){tid="";draw();toast("聊天已从 Mac 列表移除");return;}
+            String model=entry.optString("model"),effort=entry.optString("effort");
             status.setText((model.isEmpty()?"模型设置":model)+(effort.isEmpty()?"":" · "+effort)+"  ▾   "+(state.equals("已连接")?activity:state));
         }
         showFiles();
@@ -250,6 +256,7 @@ public class Main extends Activity {
                 runOnUiThread(()->{
                     if(scope!=generation || isDestroyed())return;
                     loading=false;
+                    if(wasListed && !find(thread).has("id")){tid="";draw();return;}
                     try{
                         if(data.optBoolean("unchanged"))return;
                         if(!previous)prefs.edit().putString("cache:"+thread,data.toString()).apply();
@@ -308,6 +315,25 @@ public class Main extends Activity {
         JSONArray files=Attachments.draft(prefs,tid);if(files.toString().equals(lastFiles))return;
         lastFiles=files.toString();
         try{Attachments.show(this,tray,files);}catch(Exception e){toast("无法显示附件");}
+    }
+    void pinChat(JSONObject c){
+        String id=c.optString("id");
+        if(!find(id).has("id")){toast("聊天已从列表移除");return;}
+        startForegroundService(new Intent(this,Sync.class).setAction("setPinned")
+            .putExtra("thread",id).putExtra("pinned",!c.optBoolean("pinned")));
+    }
+    void confirmDelete(JSONObject c){
+        String id=c.optString("id"),title=c.optString("title"),pair=prefs.getString("pair","");
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("永久删除聊天？")
+            .setMessage("将从 Mac 和手机永久删除「"+title+"」的聊天记录。删除后无法恢复。")
+            .setNegativeButton("取消",null).setPositiveButton("永久删除",(d,n)->{
+                if(!pair.equals(prefs.getString("pair","")) || !title.equals(find(id).optString("title"))){
+                    toast("聊天信息已改变，请重新选择");return;
+                }
+                startForegroundService(new Intent(this,Sync.class).setAction("deleteChat")
+                    .putExtra("thread",id).putExtra("confirmed",true).putExtra("expectedTitle",title));
+            }).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(0xffa63535);
     }
     void settings(){
         final String thread=tid,code=prefs.getString("pair","");int scope=generation;

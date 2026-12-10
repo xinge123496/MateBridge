@@ -13,7 +13,7 @@ if [[ -f "$HOME/Library/LaunchAgents/local.matebridge.host.plist" ]]; then
 fi
 echo "正在校验安装文件…"
 (cd 支持文件 && /usr/bin/shasum -a 256 -c SHA256SUMS >/dev/null)
-stage=$(/usr/bin/mktemp -d "$base/releases/0.6.1.XXXXXXXX")
+stage=$(/usr/bin/mktemp -d "$base/releases/0.7.0.XXXXXXXX")
 cleanup() {
     if [[ -d "$stage" && ! "$stage" -ef "$base/current" ]]; then /bin/rm -rf "$stage"; fi
 }

@@ -11,7 +11,7 @@ import zipfile
 
 repo = Path(__file__).resolve().parents[1]
 mac = repo / "macos"
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 HOST_FILES = ("bridge.py","chats.py","controls.py","documents.py","media.py","paths.py")
 
 def digest(path):
@@ -66,7 +66,7 @@ def build(apk, cache, output):
         print(dest.name,digest(dest))
 
 if __name__=="__main__":
-    parser=argparse.ArgumentParser();parser.add_argument("--apk",type=Path,default=repo/"dist/MateBridge-Android-0.6.1.apk")
+    parser=argparse.ArgumentParser();parser.add_argument("--apk",type=Path,default=repo/"dist/MateBridge-Android-0.7.0.apk")
     parser.add_argument("--cache",type=Path,default=repo/"dist/cache")
     parser.add_argument("--out",type=Path,default=repo/"dist")
     args=parser.parse_args();build(args.apk,args.cache,args.out)

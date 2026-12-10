@@ -7,6 +7,7 @@ import org.json.*;
 
 final class ChatIndex {
     final Main h;
+    SwipeChatRow openRow;
     final LinearLayout content;
     ChatIndex(Main h){this.h=h;
         LinearLayout heading=h.row(h.page);
@@ -35,7 +36,7 @@ final class ChatIndex {
     }
     void section(String name){TextView title=h.label(content,name,18);h.bold(title);title.setPadding(0,h.dp(19),0,h.dp(9));}
     void render(JSONArray all){
-        content.removeAllViews();
+        openRow=null;content.removeAllViews();
         if(h.projects && h.project.isEmpty()){
             JSONArray projects=h.projectsData(); Map<String,Integer> counts=new HashMap<>();
             for(int i=0;i<all.length();i++){
@@ -69,9 +70,11 @@ final class ChatIndex {
                 LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(h.dp(153),-2);size.rightMargin=h.dp(8);cards.addView(tile,size);
                 LinearLayout icons=h.row(tile);icons.addView(new Topic(h,c.optString("title")),h.dp(25),h.dp(25));
                 View gap=new View(h);icons.addView(gap,new LinearLayout.LayoutParams(0,1,1));
-                icons.addView(new Symbol(h,"pin",Main.GREEN),h.dp(16),h.dp(16));
+                TextView more=h.label(icons,"⋯",19);more.setGravity(Gravity.CENTER);
+                more.setContentDescription("聊天操作："+c.optString("title"));more.setOnClickListener(v->menu(c));
+                more.setLayoutParams(new LinearLayout.LayoutParams(h.dp(40),h.dp(32)));
                 TextView title=h.label(tile,c.optString("title"),15);h.single(title);h.bold(title);title.setPadding(0,h.dp(4),0,0);
-                tile.setOnClickListener(v->open(c));
+                tile.setOnClickListener(v->open(c));tile.setOnLongClickListener(v->{menu(c);return true;});
             }
         }
         section("全部聊天 · 最近回复");
@@ -80,7 +83,8 @@ final class ChatIndex {
             return cmp!=0?cmp:Long.compare(y.optLong("updated"),x.optLong("updated"));
         });
         for(JSONObject c:rows){
-            LinearLayout item=h.row(content);item.setPadding(0,h.dp(12),0,h.dp(12));String name=c.optString("title");
+            SwipeChatRow swipe=new SwipeChatRow(this,c);content.addView(swipe,-1,-2);
+            LinearLayout item=swipe.front;item.setPadding(0,h.dp(12),0,h.dp(12));String name=c.optString("title");
             item.addView(new Topic(h,name),h.dp(42),h.dp(42));LinearLayout words=words(item);
             LinearLayout first=h.row(words);TextView title=h.label(first,name,16);h.grow(title);h.bold(title);h.single(title);
             long when=c.optLong("replied");
@@ -90,12 +94,20 @@ final class ChatIndex {
             }
             TextView preview=h.label(words,c.optString("preview").isEmpty()?"等待首条回复":c.optString("preview").replace('\n',' '),14);
             h.single(preview);preview.setTextColor(Main.MUTED);preview.setPadding(0,h.dp(3),0,0);
-            h.line(content);item.setOnClickListener(v->open(c));
+            h.line(content);
         }
         if(rows.isEmpty())h.label(content,"暂无聊天，点右上角 ＋ 开始",15).setTextColor(Main.MUTED);
     }
     LinearLayout words(LinearLayout parent){
         LinearLayout col=new LinearLayout(h);col.setOrientation(1);parent.addView(col);h.grow(col);col.setPadding(h.dp(12),0,0,0);return col;
+    }
+    void touchRow(SwipeChatRow row){if(openRow!=null && openRow!=row)openRow.settle(false);}
+    void menu(JSONObject c){
+        touchRow(null);
+        new android.app.AlertDialog.Builder(h).setTitle(c.optString("title"))
+            .setItems(new String[]{c.optBoolean("pinned")?"取消置顶":"置顶","永久删除"},(d,n)->{
+                if(n==0)h.pinChat(c);else h.confirmDelete(c);
+            }).show();
     }
     void open(JSONObject c){h.tid=c.optString("id");h.draw();}
 }

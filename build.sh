@@ -38,4 +38,4 @@ fi
 "$bt/apksigner" sign --ks "$keys/local.p12" --ks-pass "file:$keys/pass" --out "$out/MateBridge.apk" "$out/aligned.apk"
 "$bt/apksigner" verify --verbose "$out/MateBridge.apk"
 mkdir -p dist
-mv "$out/MateBridge.apk" dist/MateBridge-Android-0.6.1.apk
+mv "$out/MateBridge.apk" dist/MateBridge-Android-0.7.0.apk
